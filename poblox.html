@@ -1,0 +1,136 @@
+<!DOCTYPE html><html lang="pl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Poblox</title>
+<style>
+html,body{margin:0;height:100%;background:#111;overflow:hidden;touch-action:none;font-family:system-ui,sans-serif;color:#fff;user-select:none;-webkit-user-select:none}
+canvas{display:block;width:100%;height:100%}
+#hud{position:fixed;top:8px;left:12px;right:12px;display:flex;justify-content:space-between;pointer-events:none;font-weight:700;text-shadow:0 1px 3px #000}
+.btn{position:fixed;border-radius:50%;background:rgba(255,255,255,.25);border:2px solid rgba(255,255,255,.6);display:flex;align-items:center;justify-content:center;font-size:24px;color:#fff;text-align:center}
+#jump{right:24px;bottom:28px;width:84px;height:84px}
+#act{right:125px;bottom:60px;width:70px;height:70px;font-size:14px;display:none}
+#home{top:34px;right:12px;width:44px;height:44px;font-size:20px}
+#joy{left:24px;bottom:28px;width:130px;height:130px;border-radius:50%;background:rgba(255,255,255,.15);border:2px solid rgba(255,255,255,.4)}
+#knob{position:absolute;left:45px;top:45px;width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.6)}
+#msg{position:fixed;top:35%;width:100%;text-align:center;font-size:26px;font-weight:800;pointer-events:none;text-shadow:0 2px 6px #000}
+#start{position:fixed;inset:0;background:#1d2b53;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;z-index:9;text-align:center}
+#start input,#start button{font-size:20px;padding:10px 18px;border-radius:10px;border:0}
+#start button{background:#00b06f;color:#fff;font-weight:700}
+</style></head><body>
+<div id="start"><h1 style="margin:0">🧱 POBLOX</h1><div>Wpisz nick i wejdź do świata</div>
+<input id="nick" maxlength="12" placeholder="Nick" value="Gracz"><button id="go">GRAJ</button>
+<small>Lewy drążek – ruch · prawa strona ekranu – kamera · duży przycisk – skok</small></div>
+<div id="hud"><span id="wn">Lobby</span><span id="coins">🪙 0</span></div>
+<div id="msg"></div>
+<div id="joy"><div id="knob"></div></div>
+<div class="btn" id="jump">⬆</div><div class="btn" id="act">Akcja</div><div class="btn" id="home">🏠</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const R=new THREE.WebGLRenderer({antialias:false});R.setPixelRatio(Math.min(devicePixelRatio,1.5));
+document.body.prepend(R.domElement);
+const S=new THREE.Scene(),C=new THREE.PerspectiveCamera(65,1,.1,300);
+S.add(new THREE.HemisphereLight(0xffffff,0x667788,.9));
+const sun=new THREE.DirectionalLight(0xffffff,.6);sun.position.set(30,50,20);S.add(sun);
+function rs(){R.setSize(innerWidth,innerHeight);C.aspect=innerWidth/innerHeight;C.updateProjectionMatrix()}
+addEventListener('resize',rs);rs();
+const M={};const mat=c=>M[c]||(M[c]=new THREE.MeshLambertMaterial({color:c}));
+let W=new THREE.Group(),cols=[],wupd=null,portals=[],wname='hub',coins=0,spawn={x:0,y:1,z:8};S.add(W);
+function box(x,y,z,w,h,d,c,solid=true){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c));m.position.set(x,y,z);W.add(m);if(solid)cols.push({x,y,z,w,h,d});return m}
+function label(t,s=6){const k=document.createElement('canvas');k.width=256;k.height=64;const g=k.getContext('2d');g.font='bold 34px sans-serif';g.textAlign='center';g.fillStyle='#fff';g.strokeStyle='#000';g.lineWidth=6;g.strokeText(t,128,44);g.fillText(t,128,44);const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(k),transparent:true,depthTest:false}));sp.scale.set(s,s/4,1);return sp}
+// player
+const P={x:0,y:1,z:8,vy:0,g:false,mesh:new THREE.Group(),drive:false};
+const parts={};
+function part(n,x,y,z,w,h,d,c){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c));m.geometry.translate(0,-h/2+(n[0]=='l'||n[0]=='a'?0:h/2),0);m.position.set(x,y,z);P.mesh.add(m);parts[n]=m}
+part('torso',0,.9,0,.9,.9,.5,0x2d6cdf);part('head',0,1.8,0,.55,.55,.55,0xffd23f);
+part('legL',-.22,.9,0,.4,.9,.4,0x2fa35b);part('legR',.22,.9,0,.4,.9,.4,0x2fa35b);
+part('armL',-.65,1.7,0,.3,.9,.3,0xffd23f);part('armR',.65,1.7,0,.3,.9,.3,0xffd23f);
+S.add(P.mesh);
+// input
+let jx=0,jy=0,jumpH=false,yaw=0,pitch=.45,jid=null,cid=null,lx=0,ly=0;const keys={};
+const joy=$('joy'),knob=$('knob');
+function jset(t){const r=joy.getBoundingClientRect(),cx=r.left+65,cy=r.top+65;let dx=t.clientX-cx,dy=t.clientY-cy;const l=Math.hypot(dx,dy),m=55;if(l>m){dx*=m/l;dy*=m/l}jx=dx/m;jy=dy/m;knob.style.left=45+dx+'px';knob.style.top=45+dy+'px'}
+addEventListener('touchstart',e=>{for(const t of e.changedTouches){const el=t.target;
+if(el.closest('#joy')&&jid===null){jid=t.identifier;jset(t)}
+else if(el.closest('#jump')){jumpH=true}
+else if(el.closest('#act')){act()}
+else if(el.closest('#home')){load('hub')}
+else if(cid===null&&!el.closest('#start')){cid=t.identifier;lx=t.clientX;ly=t.clientY}}
+if(!e.target.closest('#start'))e.preventDefault()},{passive:false});
+addEventListener('touchmove',e=>{for(const t of e.changedTouches){if(t.identifier===jid)jset(t);
+if(t.identifier===cid){yaw-=(t.clientX-lx)*.007;pitch=Math.max(.05,Math.min(1.3,pitch+(t.clientY-ly)*.005));lx=t.clientX;ly=t.clientY}}e.preventDefault()},{passive:false});
+function tend(e){for(const t of e.changedTouches){if(t.identifier===jid){jid=null;jx=jy=0;knob.style.left='45px';knob.style.top='45px'}
+if(t.identifier===cid)cid=null}if(![...e.touches].some(t=>t.target.closest&&t.target.closest('#jump')))jumpH=false}
+addEventListener('touchend',tend);addEventListener('touchcancel',tend);
+addEventListener('keydown',e=>{keys[e.code]=1;if(e.code=='KeyE')act()});addEventListener('keyup',e=>keys[e.code]=0);
+let mdrag=false;addEventListener('mousedown',e=>{if(!e.target.closest('.btn,#start')){mdrag=true;lx=e.clientX;ly=e.clientY}});
+addEventListener('mouseup',()=>mdrag=false);
+addEventListener('mousemove',e=>{if(mdrag){yaw-=(e.clientX-lx)*.007;pitch=Math.max(.05,Math.min(1.3,pitch+(e.clientY-ly)*.005));lx=e.clientX;ly=e.clientY}});
+function msg(t,ms=2500){$('msg').textContent=t;clearTimeout(msg.t);msg.t=setTimeout(()=>$('msg').textContent='',ms)}
+function addCoins(n){coins+=n;$('coins').textContent='🪙 '+coins}
+// worlds
+let car=null,actFn=null;
+function load(n){S.remove(W);W=new THREE.Group();S.add(W);cols=[];portals=[];wupd=null;actFn=null;car=null;P.drive=false;P.mesh.visible=true;$('act').style.display='none';wname=n;
+const names={hub:'Lobby',obby:'Obby – wieża',town:'Miasto RP',coins:'Zbieranie monet'};$('wn').textContent=names[n];
+S.background=new THREE.Color(n=='hub'?0x87ceeb:n=='obby'?0x9ad7ff:n=='town'?0xbfe3ff:0x1b1030);S.fog=new THREE.Fog(S.background,60,170);
+({hub,obby,town,coins:coinsW})[n]();P.x=spawn.x;P.y=spawn.y;P.z=spawn.z;P.vy=0}
+function hub(){spawn={x:0,y:1,z:8};box(0,-.5,0,70,1,70,0x4cbb5a);box(0,-.45,0,14,1,14,0xd9c28a,false);
+[['obby',-18,-16,0xff5a5a,'OBBY'],['town',0,-24,0x4aa3ff,'MIASTO'],['coins',18,-16,0xffd23f,'MONETY']].forEach(([w,x,z,c,t])=>{
+box(x,2.5,z,5,5,5,c,false).material=new THREE.MeshLambertMaterial({color:c,transparent:true,opacity:.6});const l=label(t,8);l.position.set(x,7,z);W.add(l);portals.push({x,z,w})});
+for(let i=0;i<14;i++){const a=i*.45,x=Math.cos(a*3)*30,z=Math.sin(a*3)*30;if(Math.hypot(x,z)>20){box(x,1.5,z,.8,3,.8,0x6b4423);box(x,4,z,3.5,3,3.5,0x2e8b3a,false)}}
+const l=label('Wybierz świat – wejdź w kolorowy blok',12);l.position.set(0,5,0);W.add(l)}
+function obby(){spawn={x:0,y:1,z:0};let cp={x:0,y:1,z:0};box(0,-.5,0,12,1,12,0x58d68d);
+let z=-11;for(let i=0;i<28;i++){const x=Math.sin(i*1.3)*6,y=i*.55,zz=z-i*4.6,big=i%7==6;
+const c=new THREE.Color().setHSL(i/28,.8,.55).getHex();box(x,y-.5,zz,big?7:3.4-(i%3)*.4,1,big?7:3.4-(i%3)*.4,big?0xffffff:c);
+if(big){const f=box(x,y+1.5,zz,.2,3,.2,0x333333,false);W.add(f);const fl=box(x+.6,y+2.6,zz,1.2,.8,.1,0xff3355,false);(obby.cps=obby.cps||[]).push({x,y:y+1,z:zz})}}
+const ey=28*.55;box(0,ey-.5,z-28*4.6,8,1,8,0xffd700);const fin={x:0,y:ey,z:z-28*4.6};let won=false;const cps=obby.cps;obby.cps=null;
+const lv=new THREE.Mesh(new THREE.PlaneGeometry(400,400),new THREE.MeshBasicMaterial({color:0xff4400}));lv.rotation.x=-Math.PI/2;lv.position.y=-12;W.add(lv);
+wupd=()=>{if(P.y<-11){P.x=cp.x;P.y=cp.y+1;P.z=cp.z;P.vy=0;msg('Spadłeś! Wracasz na checkpoint')}
+for(const c of cps)if(Math.hypot(P.x-c.x,P.z-c.z)<3&&Math.abs(P.y-c.y)<3&&cp!==c){cp=c;msg('✔ Checkpoint!',1200)}
+if(!won&&Math.hypot(P.x-fin.x,P.z-fin.z)<4&&Math.abs(P.y-fin.y)<3){won=true;addCoins(100);msg('🏆 WYGRAŁEŚ! +100 monet',4000)}}}
+function town(){spawn={x:4,y:1,z:4};box(0,-.5,0,130,1,130,0x5fbf5f);box(0,-.45,0,130,1,10,0x444444,false);box(0,-.44,0,10,1,130,0x444444,false);
+for(let x=-45;x<=45;x+=18)for(let z=-45;z<=45;z+=18){if(Math.abs(x)<9||Math.abs(z)<9)continue;const h=3+((x*7+z*3)%4+4)%4,c=[0xe57373,0x64b5f6,0xffb74d,0xba68c8,0x81c784][((x+z)/18+10|0)%5];
+box(x,h/2,z,8,h,8,c);box(x,h+.6,z,9,1.2,9,0x7b3f1d,false);box(x,1,z+4.05,1.4,2,.1,0x4e342e,false)}
+for(let i=0;i<25;i++){const x=(Math.sin(i*12.9)*55),z=(Math.cos(i*7.3)*55);if(Math.abs(x)>7&&Math.abs(z)>7){box(x,1.2,z,.6,2.4,.6,0x6b4423);box(x,3.5,z,3,3,3,0x2e9a45,false)}}
+const g=new THREE.Group();const b=(x,y,z,w,h,d,c)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c));m.position.set(x,y,z);g.add(m)};
+b(0,.7,0,2,.8,4.2,0xe53935);b(0,1.4,.2,1.7,.7,2,0x90caf9);[[-1,-1.4],[1,-1.4],[-1,1.4],[1,1.4]].forEach(([x,z])=>b(x,.35,z,.3,.7,.7,0x111111));
+car={g,x:8,z:6,yaw:0,v:0};g.position.set(8,0,6);W.add(g);
+wupd=()=>{const d=Math.hypot(P.x-car.x,P.z-car.z);if(!P.drive){$('act').style.display=d<5?'flex':'none';$('act').textContent='🚗 Wsiądź'}
+else{car.v+=(-jy+(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0))*22*dt0;car.v*=.985;car.v=Math.max(-10,Math.min(22,car.v));
+car.yaw-=(jx+(keys.KeyD?1:0)-(keys.KeyA?1:0))*dt0*1.8*Math.max(-1,Math.min(1,car.v/6));
+const nx=car.x-Math.sin(car.yaw)*car.v*dt0,nz=car.z-Math.cos(car.yaw)*car.v*dt0;
+const blocked=Math.abs(nx)>62||Math.abs(nz)>62||cols.some(c=>c.y>1&&Math.abs(nx-c.x)<c.w/2+1.3&&Math.abs(nz-c.z)<c.d/2+1.3);
+if(blocked)car.v*=-.3;else{car.x=nx;car.z=nz}g.position.set(car.x,0,car.z);g.rotation.y=car.yaw;
+P.x=car.x;P.z=car.z;P.y=0;let df=car.yaw-yaw;df=Math.atan2(Math.sin(df),Math.cos(df));if(!cid)yaw+=df*.04}};
+actFn=()=>{if(!P.drive&&Math.hypot(P.x-car.x,P.z-car.z)<5){P.drive=true;P.mesh.visible=false;$('act').textContent='🚪 Wysiądź'}
+else if(P.drive){P.drive=false;P.mesh.visible=true;P.x=car.x+3;P.z=car.z;P.y=.5;car.v=0}}}
+function coinsW(){spawn={x:0,y:1,z:0};box(0,-.5,0,50,1,50,0x2b2250);
+[[10,1,8,0x7e57c2],[14,2.5,8,0x5c6bc0],[18,4,8,0x29b6f6],[-12,1.5,-10,0xec407a],[-16,3.5,-10,0xffa726]].forEach(([x,y,z,c])=>box(x,y-.5,z,5,1,5,c));
+const cs=[];function nc(){const o=new THREE.Mesh(new THREE.CylinderGeometry(.6,.6,.15,16),new THREE.MeshLambertMaterial({color:0xffd700,emissive:0x886600}));o.rotation.x=Math.PI/2;const p=Math.random();
+const x=(Math.random()-.5)*44,z=(Math.random()-.5)*44;o.position.set(x,Math.random()<.3?4.8:1.1,z);if(o.position.y>4){o.position.set(18,5.2,8)}W.add(o);cs.push(o)}
+for(let i=0;i<25;i++)nc();
+wupd=()=>{for(const o of cs){o.rotation.z+=dt0*3;if(Math.hypot(P.x-o.position.x,P.z-o.position.z)<1.3&&Math.abs(P.y+.9-o.position.y)<1.8){W.remove(o);cs.splice(cs.indexOf(o),1);addCoins(1);nc()}}}}
+function act(){if(actFn)actFn()}
+// loop
+let dt0=.016,tl=performance.now(),run=0;
+function hit(px,py,pz){for(const c of cols)if(Math.abs(px-c.x)<c.w/2+.35&&Math.abs(pz-c.z)<c.d/2+.35&&py<c.y+c.h/2&&py+1.8>c.y-c.h/2)return c;return null}
+function loop(t){requestAnimationFrame(loop);const dt=dt0=Math.min(.05,(t-tl)/1000);tl=t;if(!run)return;
+let ix=jx+(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0),iy=jy+(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0);
+if(P.drive){wupd&&wupd()}else{
+const l=Math.hypot(ix,iy);if(l>1){ix/=l;iy/=l}
+const mx=Math.cos(yaw)*ix+Math.sin(yaw)*iy,mz=-Math.sin(yaw)*ix+Math.cos(yaw)*iy,sp=8;
+let nx=P.x+mx*sp*dt;if(!hit(nx,P.y+.08,P.z))P.x=nx;let nz=P.z+mz*sp*dt;if(!hit(P.x,P.y+.08,nz))P.z=nz;
+if((jumpH||keys.Space)&&P.g){P.vy=10;P.g=false}
+P.vy-=26*dt;const ny=P.y+P.vy*dt,c=hit(P.x,ny,P.z);
+if(c){if(P.vy<=0){P.y=c.y+c.h/2;P.g=true}P.vy=0}else{P.y=ny;P.g=false}
+if(P.y<-40){P.x=spawn.x;P.y=spawn.y+2;P.z=spawn.z;P.vy=0}
+if(l>.1){P.mesh.rotation.y=Math.atan2(mx,mz)}
+const w=l>.1&&P.g?Math.sin(t/90)*.8:0;parts.legL.rotation.x=w;parts.legR.rotation.x=-w;parts.armL.rotation.x=-w;parts.armR.rotation.x=w;
+wupd&&wupd();
+if(wname=='hub')for(const p of portals)if(Math.hypot(P.x-p.x,P.z-p.z)<3.2){load(p.w);break}}
+P.mesh.position.set(P.x,P.y,P.z);
+const D=P.drive?11:7;C.position.set(P.x+Math.sin(yaw)*Math.cos(pitch)*D,P.y+1.6+Math.sin(pitch)*D,P.z+Math.cos(yaw)*Math.cos(pitch)*D);C.lookAt(P.x,P.y+1.4,P.z);
+R.render(S,C)}
+$('go').onclick=()=>{const n=$('nick').value.trim()||'Gracz';const l=label(n,3);l.position.set(0,2.8,0);P.mesh.add(l);$('start').style.display='none';
+if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{});load('hub');run=1};
+requestAnimationFrame(loop);
+</script></body></html>
